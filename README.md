@@ -199,7 +199,7 @@ uv run dbtransfer init C:\work\my-bw
 
 | Что | Куда | Имена файлов |
 |---|---|---|
-| Метаданные BW (структура хранилища), 21 таблица SE16 | `bw_export/` | По имени таблицы: `RSDIOBJ.csv`, `RSTRAN.csv`, … Список — `dbtransfer tables`, инструкция — [docs/bw-export.md](docs/bw-export.md) |
+| Метаданные BW (структура хранилища), 24 таблицы SE16 | `bw_export/` | По имени таблицы: `RSDIOBJ.csv`, `RSTRAN.csv`, … Список — `dbtransfer tables`, инструкция — [docs/bw-export.md](docs/bw-export.md) |
 | Справочники (для прогона данных) | `data/` | `md_<признак>_attr.csv`, `md_<признак>_text.csv`, например `md_0MATERIAL_attr.csv` |
 | Загрузки DataSource | `data/` | `<DataSource>_load<N>.csv`, например `ZSALES_FF_load1.csv` |
 | Эталоны из BW для сверки | `data/` | `etalon_<ADSO>.csv`, например `etalon_ZSD_A02.csv` |

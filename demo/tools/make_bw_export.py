@@ -361,15 +361,22 @@ def build() -> dict[str, list[dict[str, str]]]:
         }
         for tid, stype, sname, ttype, tname, end in TRANSFORMATIONS
     ]
+    # Правила разбираются по шагам: заголовок в RSTRANRULE, вид и параметр шага — в RSTRANRULESTEP,
+    # поля шага — в RSTRANFIELD с STEPID (структура сверена с реальными таблицами BW).
+    # В демо у каждого правила один шаг, рутин на полях нет, поэтому RSTRANSTEPROUT пуст.
     t["RSTRANRULE"] = []
+    t["RSTRANRULESTEP"] = []
+    t["RSTRANSTEPROUT"] = []
     t["RSTRANFIELD"] = []
     for tid, rules in RULES.items():
         for rule_no, (rtype, sources, targets, param) in enumerate(rules, start=1):
-            t["RSTRANRULE"].append({"TRANID": tid, "OBJVERS": "A", "RULEID": f"{rule_no:04d}", "SEGID": "0001",
-                                    "RULETYPE": rtype, "PARAM": param})
+            t["RSTRANRULE"].append({"TRANID": tid, "OBJVERS": "A", "RULEID": f"{rule_no:04d}", "SEGID": "0001"})
+            t["RSTRANRULESTEP"].append({"TRANID": tid, "OBJVERS": "A", "RULEID": f"{rule_no:04d}",
+                                        "STEPID": "1", "STEPTYPE": rtype, "SET_CONV": "", "PARAM": param})
             fields = [("0", f) for f in sources] + [("1", f) for f in targets]
             for i, (ptype, field) in enumerate(fields, start=1):
-                t["RSTRANFIELD"].append({"TRANID": tid, "OBJVERS": "A", "RULEID": f"{rule_no:04d}", "SEGID": "0001",
+                t["RSTRANFIELD"].append({"TRANID": tid, "OBJVERS": "A", "RULEID": f"{rule_no:04d}",
+                                         "STEPID": "1", "SEGID": "0001",
                                          "PARAMTYPE": ptype, "PARAMNM": f"P{i:03d}", "FIELDNM": field})
     t["RSAABAP"] = [
         {"CODEID": code_id, "OBJVERS": "A", "LINE_NO": f"{i:06d}", "LINE": line}
@@ -383,7 +390,16 @@ def build() -> dict[str, list[dict[str, str]]]:
         for d in DTPS
     ]
 
-    t["RSOHCPR"] = [{"HCPRNM": cp, "OBJVERS": "A", "PARTPROV": p} for cp, parts in COMPOSITE_PROVIDERS for p in parts]
+    # В реальном BW определение CompositeProvider хранится одной строкой, XML — в поле XML_UI.
+    # Здесь XML упрощён: только участники; реальная схема содержит также поля и связи.
+    t["RSOHCPR"] = [
+        {
+            "HCPRNM": cp, "OBJVERS": "A",
+            "XML_UI": "<compositeProvider name=\"{}\"><partProviders>{}</partProviders></compositeProvider>"
+                      .format(cp, "".join(f'<partProvider name="{p}" />' for p in parts)),
+        }
+        for cp, parts in COMPOSITE_PROVIDERS
+    ]
     t["RSDODSO"] = [{"ODSOBJECT": name, "OBJVERS": "A", "ODSOTYPE": tp} for name, tp in CLASSIC_DSO]
     t["RSZCOMPDIR"] = [{"COMPID": q, "OBJVERS": "A", "DEFTP": "REP", "INFOCUBE": prov} for q, prov in QUERIES]
     t["RSHIEDIR"] = [{"HIEID": hid, "OBJVERS": "A", "IOBJNM": iobj, "HIENM": hnm} for hid, iobj, hnm in HIERARCHIES]

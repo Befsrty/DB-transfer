@@ -8,7 +8,7 @@
 - Разделитель `;`, первая строка с техническими именами полей, переводы строк CRLF.
 - `RSDIOBJT.csv` в кодировке Windows-1251, остальные файлы в UTF-8.
 - Имя DataSource в `RSTRAN` и `RSBKDTP` записано как в BW: имя, дополненное пробелами до 30 символов, затем исходная система (`ZSALES_FF` + `FLATFILE`).
-- Колонки `RSOADSO` (флаги вида ADSO), `RSTRANRULE`, `RSTRANFIELD`, `RSAABAP` и `RSOHCPR` — гипотеза, см. пометки `hypothesis` в `dbtransfer/rules/bw_tables.yaml`.
+- Колонки `RSOADSO` (флаги вида ADSO), `RSTRANRULE`, `RSAABAP`, колонка `PARAM` в `RSTRANRULESTEP` и разбор участников CompositeProvider из `RSOHCPR.XML_UI` — гипотеза, см. пометки `hypothesis` в `dbtransfer/rules/bw_tables.yaml`. Состав `RSTRANRULESTEP`, `RSTRANSTEPROUT`, `RSTRANFIELD` (со `STEPID`) и `RSOHCPR` сверен с реальными таблицами BW.
 
 ## Число активных объектов по типам
 

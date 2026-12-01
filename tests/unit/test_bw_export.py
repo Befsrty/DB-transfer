@@ -67,11 +67,22 @@ def test_active_table_keys():
 
 
 def test_rule_types_cover_appendix_b():
-    types = {r["RULETYPE"] for r in read("RSTRANRULE")}
+    types = {r["STEPTYPE"] for r in read("RSTRANRULESTEP")}
     assert types == {"DIRECT", "CONSTANT", "FORMULA", "TIME", "READ_MD"}
     ends = [r["ENDROUTINE"] for r in read("RSTRAN") if r["ENDROUTINE"]]
     assert len(ends) == 1
     assert {r["CODEID"] for r in read("RSAABAP")} == set(ends)
+
+
+def test_rule_steps_follow_verified_structure():
+    # Структура сверена с реальными таблицами BW: заголовок в RSTRANRULE,
+    # вид шага в RSTRANRULESTEP, STEPID — часть ключа RSTRANFIELD
+    rules = {(r["TRANID"], r["RULEID"]) for r in read("RSTRANRULE")}
+    steps = {(r["TRANID"], r["RULEID"], r["STEPID"]) for r in read("RSTRANRULESTEP")}
+    fields = {(r["TRANID"], r["RULEID"], r["STEPID"]) for r in read("RSTRANFIELD")}
+    assert {(t, r) for t, r, _ in steps} == rules
+    assert {(t, r) for t, r, _ in fields} == rules
+    assert all(step == "1" for _, _, step in steps | fields)  # в демо один шаг на правило
 
 
 def test_demo_flow_dtps_are_delta():
@@ -83,6 +94,13 @@ def test_demo_flow_dtps_are_delta():
 
 def test_read_md_rule_targets_zsd_a04():
     tran = {r["TRANID"]: r for r in read("RSTRAN")}
-    rule = next(r for r in read("RSTRANRULE") if r["RULETYPE"] == "READ_MD")
-    assert tran[rule["TRANID"]]["TARGETNAME"] == "ZSD_A04"
-    assert rule["PARAM"] == "0MATERIAL-0MATL_GROUP"
+    step = next(r for r in read("RSTRANRULESTEP") if r["STEPTYPE"] == "READ_MD")
+    assert tran[step["TRANID"]]["TARGETNAME"] == "ZSD_A04"
+    assert step["PARAM"] == "0MATERIAL-0MATL_GROUP"
+
+
+def test_composite_provider_participants_in_xml():
+    rows = read("RSOHCPR")
+    assert len(rows) == 1  # одна строка на объект, участники — в XML_UI
+    xml = rows[0]["XML_UI"]
+    assert 'partProvider name="ZSD_A02"' in xml and 'partProvider name="ZSD_D01"' in xml

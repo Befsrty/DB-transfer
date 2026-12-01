@@ -209,31 +209,72 @@ tables:
 
   RSTRANRULE:
     group: Трансформации
-    purpose: Правила полей и их вид
+    purpose: Заголовки правил трансформации
     level: "1-3"
     required: true
-    # В BW вид правила хранится в шагах правила (RSTRANSTEP*); здесь он сведён в одну колонку RULETYPE:
-    # DIRECT, CONSTANT, FORMULA, TIME, READ_MD, ROUTINE. PARAM: константа, формула или читаемый атрибут.
+    # В BW правило — это заголовок (TRANID, OBJVERS, RULEID, SEGID); вид правила хранится
+    # в шагах (RSTRANRULESTEP), рутины привязаны через RSTRANSTEPROUT. Колонки RULETYPE,
+    # PARAM, CODEID — ранний формат прототипа, где вид правила сводился в одну колонку;
+    # импортёр понимает оба формата, новые выгрузки их не заполняют.
     hypothesis: true
     columns:
       TRANID: {required: true}
       OBJVERS: {required: true}
       RULEID: {required: true}
       SEGID: {}
-      RULETYPE: {required: true}
+      RULETYPE: {}
       PARAM: {}
       CODEID: {}
 
-  RSTRANFIELD:
+  RSTRANRULESTEP:
     group: Трансформации
-    purpose: Поля источника (PARAMTYPE 0) и цели (PARAMTYPE 1) каждого правила
+    purpose: Шаги правила и вид каждого шага
     level: "1-3"
-    required: true
+    # Не обязательна: без неё правила разбираются из раннего формата RSTRANRULE.RULETYPE.
+    required: false
+    # Колонки TRANID, OBJVERS, RULEID, STEPID, STEPTYPE, SET_CONV сверены с реальной таблицей
+    # (STEPTYPE: DIRECT, CONSTANT, FORMULA, TIME, READ_MD, ROUTINE и др.).
+    # PARAM — упрощение прототипа: в BW константа, формула или читаемый атрибут хранятся
+    # в таблицах вида шага (RSTRANSTEPCNST и др.), здесь они сведены в одну колонку.
     hypothesis: true
     columns:
       TRANID: {required: true}
       OBJVERS: {required: true}
       RULEID: {required: true}
+      STEPID: {required: true}
+      STEPTYPE: {required: true}
+      SET_CONV: {}
+      PARAM: {}
+
+  RSTRANSTEPROUT:
+    group: Трансформации
+    purpose: Привязка ABAP-рутин к шагам правил
+    level: "3"
+    required: false
+    # Состав сверен с реальной таблицей. KIND — вид рутины:
+    # NORMAL, EXPERT, START, END, UNIT, RETURN, GLOBAL, FORMULA.
+    hypothesis: false
+    columns:
+      TRANID: {required: true}
+      OBJVERS: {required: true}
+      RULEID: {required: true}
+      STEPID: {required: true}
+      CODEID: {required: true}
+      KIND: {}
+
+  RSTRANFIELD:
+    group: Трансформации
+    purpose: Поля источника (PARAMTYPE 0) и цели (PARAMTYPE 1) каждого шага правила
+    level: "1-3"
+    required: true
+    # Состав сверен с реальной таблицей: STEPID — часть ключа (в ранней гипотезе его не было).
+    # STEPID не обязателен, чтобы читались выгрузки раннего формата (один шаг на правило).
+    hypothesis: false
+    columns:
+      TRANID: {required: true}
+      OBJVERS: {required: true}
+      RULEID: {required: true}
+      STEPID: {}
       SEGID: {}
       PARAMTYPE: {required: true}
       PARAMNM: {}
@@ -269,14 +310,19 @@ tables:
 
   RSOHCPR:
     group: CompositeProvider
-    purpose: CompositeProvider и участники (одна строка на участника), только для отчёта
+    purpose: CompositeProvider и его определение, участники извлекаются из XML_UI; только для отчёта
     level: "2"
     required: false
+    # Состав сверен: определение CompositeProvider хранится одной строкой на объект,
+    # XML-описание — в поле XML_UI. Способ извлечения участников из XML — гипотеза
+    # прототипа (реальная схема XML богаче). PARTPROV — ранний формат «одна строка
+    # на участника»; импортёр понимает оба.
     hypothesis: true
     columns:
       HCPRNM: {required: true}
       OBJVERS: {required: true}
-      PARTPROV: {required: true}
+      XML_UI: {}
+      PARTPROV: {}
 
   RSDODSO:
     group: Классические объекты BW
