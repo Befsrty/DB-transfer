@@ -51,11 +51,13 @@ dbtransfer import <папка с выгрузкой> -p <проект>
 | DataSource | RSDST | нет | LANGU, DATASOURCE, LOGSYS, OBJVERS, TXTLG | — | Тексты DataSource |
 | DataSource | RSDSSEGFD | да | DATASOURCE, LOGSYS, OBJVERS, POSIT, FIELDNM, DATATYPE, LENG, DECIMALS | SEGID, IOBJNM, KEYFLAG | Поля DataSource |
 | Трансформации | RSTRAN | да | TRANID, OBJVERS, SOURCETYPE, SOURCENAME, TARGETTYPE, TARGETNAME | OBJSTAT, SOURCESUBTYPE, TARGETSUBTYPE, STARTROUTINE, ENDROUTINE, EXPERT | Трансформации, стартовые и конечные рутины |
-| Трансформации | RSTRANRULE | да | TRANID, OBJVERS, RULEID, RULETYPE | SEGID, PARAM, CODEID | Правила полей и их вид (состав полей — гипотеза) |
-| Трансформации | RSTRANFIELD | да | TRANID, OBJVERS, RULEID, PARAMTYPE, FIELDNM | SEGID, PARAMNM | Поля источника (PARAMTYPE 0) и цели (PARAMTYPE 1) каждого правила (состав полей — гипотеза) |
+| Трансформации | RSTRANRULE | да | TRANID, OBJVERS, RULEID | SEGID, RULETYPE, PARAM, CODEID | Заголовки правил трансформации. RULETYPE, PARAM, CODEID — ранний формат прототипа, новые выгрузки их не заполняют (состав полей — гипотеза) |
+| Трансформации | RSTRANRULESTEP | нет | TRANID, OBJVERS, RULEID, STEPID, STEPTYPE | SET_CONV, PARAM | Шаги правила и вид каждого шага; без файла правила разбираются из раннего формата RSTRANRULE.RULETYPE. PARAM — упрощение прототипа: в BW параметры шагов хранятся в таблицах вида шага (RSTRANSTEPCNST и др.) |
+| Трансформации | RSTRANSTEPROUT | нет | TRANID, OBJVERS, RULEID, STEPID, CODEID | KIND | Привязка ABAP-рутин к шагам правил (состав сверен с реальной таблицей) |
+| Трансформации | RSTRANFIELD | да | TRANID, OBJVERS, RULEID, PARAMTYPE, FIELDNM | STEPID, SEGID, PARAMNM | Поля источника (PARAMTYPE 0) и цели (PARAMTYPE 1) каждого шага правила (состав сверен с реальной таблицей; STEPID желателен, без него читаются выгрузки раннего формата) |
 | Трансформации | RSAABAP | нет | CODEID, OBJVERS, LINE_NO | LINE | Код ABAP-рутин (состав полей — гипотеза) |
 | DTP | RSBKDTP | да | DTP, OBJVERS, SRCTP, SRC, TGTTP, TGT, UPDMODE | OBJSTAT | Загрузки между объектами и режим (FULL или DELTA) |
-| CompositeProvider | RSOHCPR | нет | HCPRNM, OBJVERS, PARTPROV | — | CompositeProvider и участники (одна строка на участника), только для отчёта (состав полей — гипотеза) |
+| CompositeProvider | RSOHCPR | нет | HCPRNM, OBJVERS | XML_UI, PARTPROV | CompositeProvider и его определение: участники извлекаются из XML в поле XML_UI (состав сверен; способ разбора XML — гипотеза). PARTPROV — ранний формат «одна строка на участника». Только для отчёта |
 | Классические объекты BW | RSDODSO | нет | ODSOBJECT, OBJVERS | ODSOTYPE | Классические DSO, только для отчёта |
 | Запросы | RSZCOMPDIR | нет | COMPID, OBJVERS, INFOCUBE | DEFTP | BEx-запросы и провайдер, на котором они построены, только для отчёта |
 | Иерархии | RSHIEDIR | нет | HIEID, OBJVERS, IOBJNM | HIENM | Иерархии признаков, только для отчёта |

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -362,34 +363,65 @@ def _transformations(ctx: _Context) -> None:
             ctx.issue(Severity.WARNING, f"Код рутины {code_id} не найден в RSAABAP", obj=tran_id)
         return Routine(kind=kind, code_id=code_id, code=sources.get(code_id))
 
-    params: dict[tuple[str, str], dict[str, list[tuple[str, str]]]] = defaultdict(lambda: {"0": [], "1": []})
+    # Поля шага правила: (трансформация, правило, шаг) -> параметры источника и цели.
+    # У выгрузок раннего формата колонки STEPID нет — тогда ключ шага пустой.
+    params: dict[tuple[str, str, str], dict[str, list[tuple[str, str]]]] = defaultdict(lambda: {"0": [], "1": []})
     for r in ctx.rows("RSTRANFIELD"):
-        params[(r["TRANID"], r["RULEID"])].setdefault(r["PARAMTYPE"], []).append((r.get("PARAMNM"), r["FIELDNM"]))
+        params[(r["TRANID"], r["RULEID"], r.get("STEPID", "").strip())].setdefault(
+            r["PARAMTYPE"], []).append((r.get("PARAMNM"), r["FIELDNM"]))
 
-    rules: dict[str, list[Rule]] = defaultdict(list)
-    for r in ctx.rows("RSTRANRULE"):
-        tran_id = r["TRANID"]
+    # Рутины шагов из RSTRANSTEPROUT: (трансформация, правило, шаг) -> CODEID
+    step_routines: dict[tuple[str, str, str], str] = {}
+    for r in ctx.rows("RSTRANSTEPROUT"):
+        if r.get("CODEID"):
+            step_routines[(r["TRANID"], r["RULEID"], r.get("STEPID", "").strip())] = r["CODEID"]
+
+    def make_rule(tran_id: str, rule_id: str, step_id: str, raw_kind: str, param: str,
+                  table: str, row: Row, code_id: str) -> Rule:
+        label = f"Правило {rule_id}" + (f", шаг {step_id}" if step_id else "")
         try:
-            kind = RuleKind(r["RULETYPE"])
+            kind = RuleKind(raw_kind)
         except ValueError:
             kind = RuleKind.UNKNOWN
-            ctx.issue(Severity.WARNING, f"Правило {r['RULEID']}: неизвестный вид «{r['RULETYPE']}», "
-                                        "правило не разобрано", "RSTRANRULE", r, tran_id)
-        p = params.get((tran_id, r["RULEID"]), {"0": [], "1": []})
+            ctx.issue(Severity.WARNING, f"{label}: неизвестный вид «{raw_kind}», правило не разобрано",
+                      table, row, tran_id)
+        p = params.get((tran_id, rule_id, step_id)) or params.get((tran_id, rule_id, ""), {"0": [], "1": []})
         rule = Rule(
-            rule_id=_int(r["RULEID"]), kind=kind, raw_kind=r["RULETYPE"],
+            rule_id=_int(rule_id), kind=kind, raw_kind=raw_kind,
             source_fields=[f for _, f in sorted(p.get("0", []))], target_fields=[f for _, f in sorted(p.get("1", []))],
-            param=r.get("PARAM") or None,
+            param=param or None,
         )
         if kind == RuleKind.ROUTINE:
-            if r.get("CODEID"):
-                rule.routine = routine(RoutineKind.FIELD, r["CODEID"], tran_id)
+            if code_id:
+                rule.routine = routine(RoutineKind.FIELD, code_id, tran_id)
             else:
-                ctx.issue(Severity.WARNING, f"Правило {r['RULEID']} — рутина без CODEID", "RSTRANRULE", r, tran_id)
+                ctx.issue(Severity.WARNING, f"{label} — рутина без CODEID", table, row, tran_id)
         if not rule.target_fields:
-            ctx.issue(Severity.WARNING, f"Правило {r['RULEID']}: в RSTRANFIELD нет поля цели",
-                      "RSTRANRULE", r, tran_id)
-        rules[tran_id].append(rule)
+            ctx.issue(Severity.WARNING, f"{label}: в RSTRANFIELD нет поля цели", table, row, tran_id)
+        return rule
+
+    rules: dict[str, list[Rule]] = defaultdict(list)
+    steps = ctx.rows("RSTRANRULESTEP")
+    if steps:
+        # Основной формат: вид правила и параметр — в шагах (RSTRANRULESTEP), рутина — в RSTRANSTEPROUT
+        for r in steps:
+            tran_id, rule_id = r["TRANID"], r["RULEID"]
+            step_id = r.get("STEPID", "").strip()
+            rules[tran_id].append(make_rule(tran_id, rule_id, step_id, r["STEPTYPE"], r.get("PARAM"),
+                                            "RSTRANRULESTEP", r,
+                                            step_routines.get((tran_id, rule_id, step_id), "")))
+    else:
+        # Ранний формат: один шаг на правило, вид и CODEID — в RSTRANRULE
+        legacy = ctx.rows("RSTRANRULE")
+        if legacy and "RULETYPE" not in legacy[0].values:
+            ctx.issue(Severity.ERROR, "В RSTRANRULE нет колонки RULETYPE, а выгрузки RSTRANRULESTEP "
+                                      "нет: правила трансформации не разобраны. Выгрузите RSTRANRULESTEP "
+                                      "(и RSTRANSTEPROUT, если есть рутины)", "RSTRANRULE", legacy[0])
+            legacy = []
+        for r in legacy:
+            tran_id = r["TRANID"]
+            rules[tran_id].append(make_rule(tran_id, r["RULEID"], "", r.get("RULETYPE"), r.get("PARAM"),
+                                            "RSTRANRULE", r, r.get("CODEID")))
 
     for r in ctx.rows("RSTRAN"):
         tran_id = r["TRANID"]
@@ -472,10 +504,46 @@ def _guess_ref(ctx: _Context, name: str, cps: set[str]) -> ObjectRef:
     return ObjectRef(type=ObjectType.CLASSIC_DSO, name=name)
 
 
+def _hcpr_participants(xml: str) -> list[str]:
+    """Имена провайдеров-участников из XML-определения CompositeProvider (RSOHCPR.XML_UI).
+
+    Реальная схема XML богаче; участники собираются из элементов и атрибутов,
+    в имени которых есть «partProvider» (гипотеза прототипа, bw_tables.yaml).
+    """
+    try:
+        root = ET.fromstring(xml.strip())
+    except ET.ParseError:
+        return []
+    parts: list[str] = []
+    for el in root.iter():
+        tag = el.tag.rsplit("}", 1)[-1].lower()
+        if "partprovider" not in tag:
+            continue
+        if el.text and el.text.strip():
+            parts.append(el.text.strip())
+        for attr, value in el.attrib.items():
+            if attr.rsplit("}", 1)[-1].lower() in ("name", "provider") and value.strip():
+                parts.append(value.strip())
+    return list(dict.fromkeys(parts))
+
+
 def _others(ctx: _Context) -> None:
     cps: dict[str, list[str]] = defaultdict(list)
     for r in ctx.rows("RSOHCPR"):
-        cps[r["HCPRNM"]].append(r["PARTPROV"])
+        name = r["HCPRNM"]
+        if r.get("XML_UI", "").strip():
+            found = _hcpr_participants(r["XML_UI"])
+            if found:
+                cps[name].extend(found)
+            else:
+                ctx.issue(Severity.WARNING, f"CompositeProvider {name}: участники не найдены в XML_UI",
+                          "RSOHCPR", r, name)
+        elif r.get("PARTPROV"):
+            # Ранний формат: одна строка на участника
+            cps[name].append(r["PARTPROV"])
+        else:
+            ctx.issue(Severity.WARNING, f"CompositeProvider {name}: нет ни XML_UI, ни PARTPROV, "
+                                        "участники не разобраны", "RSOHCPR", r, name)
     for name, parts in cps.items():
         ctx.model.others.append(OtherObject(
             type=ObjectType.COMPOSITE_PROVIDER, name=name,

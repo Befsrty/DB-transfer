@@ -1,3 +1,2 @@
-HCPRNM;OBJVERS;PARTPROV
-ZSD_CP01;A;ZSD_A02
-ZSD_CP01;A;ZSD_D01
+HCPRNM;OBJVERS;XML_UI;PARTPROV
+ZSD_CP01;A;"<compositeProvider name=""ZSD_CP01""><partProviders><partProvider name=""ZSD_A02"" /><partProvider name=""ZSD_D01"" /></partProviders></compositeProvider>";
