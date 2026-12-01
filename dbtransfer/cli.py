@@ -389,8 +389,8 @@ def deploy_cmd(
     counts = result.plan.counts()
     typer.echo("План: " + ", ".join(f"{ACTION_TEXT[a]} {n}" for a, n in sorted(counts.items())))
     for item in result.items:
-        if item.action in ("create", "recreate") and item.obj.kind == "table":
-            typer.echo(f"  {ACTION_TEXT[item.action]}: {item.obj.name}")
+        if item.action in ("create", "recreate") and item.obj.kind == "table" or item.action == "alter":
+            typer.echo(f"  {ACTION_TEXT[item.action]}: {item.obj.name}" + (f" ({item.note})" if item.note else ""))
     if result.log_file:
         typer.echo(f"Журнал: {result.log_file}")
     if not result.ok:

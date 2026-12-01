@@ -440,10 +440,12 @@ def tab_deploy(project: Project, model: Model) -> None:
         counts = plan.counts()
         st.caption("План: " + ", ".join(f"{ACTION_TEXT[a]} {n}" for a, n in sorted(counts.items())))
         if plan.blocked:
-            st.warning("Модель или правила изменились с последнего развёртывания, а таблицы уже есть. "
-                       "Отметьте пересоздание.")
+            st.warning("Часть изменений требует пересоздания таблиц с переливом данных "
+                       "(пока недоступно). Отметьте пересоздание — данные этих таблиц удалятся:\n"
+                       + "\n".join(f"- {i.obj.name}: {i.note}" for i in plan.recreate_copy_tables))
         with st.expander("Список объектов"):
-            st.dataframe(pd.DataFrame([{"Объект": i.obj.name, "Вид": i.obj.kind, "Действие": ACTION_TEXT[i.action]}
+            st.dataframe(pd.DataFrame([{"Объект": i.obj.name, "Вид": i.obj.kind,
+                                        "Действие": ACTION_TEXT[i.action], "Изменения": i.note}
                                        for i in plan.items]), hide_index=True, width="stretch")
         confirm = st.checkbox("Подтверждаю пересоздание", disabled=not recreate) if recreate else True
         if st.button("Развернуть", type="primary", disabled=not confirm):

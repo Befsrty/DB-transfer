@@ -16,6 +16,7 @@ from pathlib import Path
 
 import psycopg
 
+from dbtransfer import diff as table_diff
 from dbtransfer.generator import Package, SqlObject
 
 # Действия над объектом в плане и журнале
@@ -23,8 +24,11 @@ CREATE = "create"      # объекта нет, будет создан
 KEEP = "keep"          # таблица уже есть и останется как есть (CREATE TABLE IF NOT EXISTS)
 REPLACE = "replace"    # функция заменяется (CREATE OR REPLACE)
 RECREATE = "recreate"  # пересоздание с потерей данных (--recreate)
+ALTER = "alter"        # безопасное изменение структуры: ADD/DROP/ALTER COLUMN (поставка 1В)
+RECREATE_COPY = "recreate_copy"  # изменение требует пересоздания с переливом данных (пока недоступно)
 
-ACTION_TEXT = {CREATE: "создать", KEEP: "оставить как есть", REPLACE: "заменить", RECREATE: "пересоздать"}
+ACTION_TEXT = {CREATE: "создать", KEEP: "оставить как есть", REPLACE: "заменить", RECREATE: "пересоздать",
+               ALTER: "изменить (ALTER)", RECREATE_COPY: "пересоздать с переливом данных"}
 
 
 class DeployError(Exception):
@@ -38,6 +42,8 @@ class PlanItem:
     action: str
     status: str = ""  # ok, error, skipped — после выполнения
     message: str = ""
+    note: str = ""  # описание изменений для действия alter / причина recreate_copy
+    alters: list[str] = field(default_factory=list)  # ALTER-команды для действия alter
 
 
 @dataclass
@@ -56,9 +62,18 @@ class DeployPlan:
         return [i for i in self.items if i.obj.kind == "table" and i.action == KEEP and i.obj.group != "meta"]
 
     @property
+    def recreate_copy_tables(self) -> list[PlanItem]:
+        """Таблицы, которым нужно пересоздание с переливом данных: такое изменение пока не выполняется."""
+        return [i for i in self.items if i.action == RECREATE_COPY]
+
+    @property
     def blocked(self) -> bool:
-        """ФП-6.3: модель изменилась, а таблицы с данными остались бы старыми."""
-        return self.model_changed and not self.recreate and bool(self.kept_tables)
+        """Есть изменения, которые нельзя выполнить ни как KEEP, ни как безопасный ALTER (поставка 1В).
+
+        До введения диффа (ФП-6.3) блокировкой было «модель изменилась, а таблицы остались бы старыми»;
+        теперь дифф различает «не изменилось» (KEEP), «безопасно изменить» (ALTER) и «нужно
+        пересоздание с переливом» (RECREATE_COPY) — блокирует только последнее."""
+        return not self.recreate and bool(self.recreate_copy_tables)
 
     def counts(self) -> dict[str, int]:
         result: dict[str, int] = {}
@@ -102,21 +117,39 @@ def last_deployed_hash(conn: psycopg.Connection, package: Package) -> str | None
     return next((h for _, ok, h in rows if ok), None)
 
 
+def _table_action(cur: psycopg.Cursor, obj: SqlObject) -> tuple[str, str, list[str]]:
+    """Действие над существующей таблицей: дифф структуры модели и базы (поставка 1В)."""
+    if not obj.columns:
+        return KEEP, "", []  # структура неизвестна (объект собран вне генератора таблиц)
+    diff = table_diff.diff_columns(obj.columns, table_diff.read_db_columns(cur, obj.name),
+                                   obj.primary_key, table_diff.read_primary_key(cur, obj.name))
+    if not diff.changed:
+        return KEEP, "", []
+    if diff.safe:
+        return ALTER, table_diff.describe(diff), table_diff.alter_statements(obj.name, diff)
+    return RECREATE_COPY, table_diff.describe(diff), []
+
+
 def make_plan(conn: psycopg.Connection, package: Package, recreate: bool = False) -> DeployPlan:
-    """Что будет создано, оставлено и пересоздано (ФП-6.2). База не меняется."""
+    """Что будет создано, оставлено, изменено (ALTER) и пересоздано (ФП-6.2, поставка 1В).
+    База не меняется."""
     items = []
     with conn.cursor() as cur:
         for obj in package.objects:
             exists = _exists(cur, obj)
+            note, alters = "", []
             if obj.kind in ("function", "view"):
                 action = REPLACE if exists else CREATE
             elif not exists:
                 action = CREATE
-            elif recreate and obj.kind == "table" and obj.group != "meta":
-                action = RECREATE
+            elif obj.kind == "table" and obj.group != "meta":
+                if recreate:
+                    action = RECREATE
+                else:
+                    action, note, alters = _table_action(cur, obj)
             else:
                 action = KEEP
-            items.append(PlanItem(obj, exists, action))
+            items.append(PlanItem(obj, exists, action, note=note, alters=alters))
     conn.rollback()
     return DeployPlan(items, package.sql_hash, last_deployed_hash(conn, package), recreate)
 
@@ -183,11 +216,11 @@ def deploy(conn: psycopg.Connection, package: Package, recreate: bool = False,
                           "--queries-file deploy_all.sql; развёртывание из приложения пока только для Greengage")
     plan = make_plan(conn, package, recreate)
     if plan.blocked:
-        names = ", ".join(i.obj.name for i in plan.kept_tables)
+        reasons = "\n".join(f"  {i.obj.name}: {i.note}" for i in plan.recreate_copy_tables)
         raise DeployError(
-            f"Модель или правила изменились с последнего развёртывания (хеш {plan.last_hash} → {plan.new_hash}), "
-            f"а таблицы уже есть и без пересоздания останутся старыми: {names}. "
-            "Чтобы пересоздать их (тестовые данные удалятся): dbtransfer deploy --recreate")
+            "Изменения структуры требуют пересоздания таблиц с переливом данных "
+            "(появится в следующей версии):\n" + reasons +
+            "\nСейчас доступно пересоздание с удалением данных: dbtransfer deploy --recreate")
     user = getpass.getuser()
     failed = None
     try:
@@ -196,7 +229,11 @@ def deploy(conn: psycopg.Connection, package: Package, recreate: bool = False,
                 _drop_data_schemas(cur, package)
             for item in plan.items:
                 failed = item
-                if item.obj.kind == "view":
+                if item.action == ALTER:
+                    for stmt in item.alters:
+                        cur.execute(stmt)
+                    item.status = "ok"
+                elif item.obj.kind == "view":
                     _deploy_view(cur, item)
                 else:
                     cur.execute(item.obj.sql)

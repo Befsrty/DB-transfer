@@ -57,6 +57,9 @@ class SqlObject:
     ref: str = ""  # ADSO для функции активации, id трансформации
     # ClickHouse: вместо функции — запросы, которые прогон выполняет по очереди с параметром {p_load_id:Int64}
     steps: list[tuple[str, str]] = field(default_factory=list)  # (что делает шаг, SQL без «;»)
+    # Структура таблицы для диффа с развёрнутой базой (поставка 1В, dbtransfer/diff.py)
+    columns: list[tuple[str, str]] = field(default_factory=list)  # (имя, тип SQL)
+    primary_key: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -224,7 +227,8 @@ class Generator:
                                                          storage=self.spec.storage_clause(t.storage_options))
 
     def add_table(self, group: str, t: TableDef) -> None:
-        self.add(group, "table", t.qname, self.table_sql(t), bw_object=t.bw_object, has_data=True)
+        self.add(group, "table", t.qname, self.table_sql(t), bw_object=t.bw_object, has_data=True,
+                 columns=[(c.name, c.type) for c in t.columns], primary_key=list(t.primary_key))
 
     def build(self) -> Package:
         prefix = self.model.schema_prefix

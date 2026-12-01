@@ -3,7 +3,7 @@
 import pytest
 from conftest import DEMO
 
-from dbtransfer.deploy import CREATE, KEEP, DeployPlan, PlanItem
+from dbtransfer.deploy import CREATE, KEEP, RECREATE_COPY, DeployPlan, PlanItem
 from dbtransfer.generator import SqlObject, TypeRules, generate
 from dbtransfer.importers.bw_csv import import_bw_export
 from dbtransfer.runtime import (
@@ -94,12 +94,17 @@ def test_flow_steps(model):
 def test_deploy_plan_blocking():
     table = SqlObject("adso", "table", "dbt_dwh.t", "")
     meta = SqlObject("meta", "table", "dbt_meta.load_log", "")
+    # С поставкой 1В блокирует не «модель изменилась, а таблицы остались», а только изменения,
+    # которым нужно пересоздание с переливом данных (RECREATE_COPY)
     plan = DeployPlan([PlanItem(table, True, KEEP), PlanItem(meta, True, KEEP)], "new", "old", False)
-    assert plan.model_changed and plan.blocked and [i.obj.name for i in plan.kept_tables] == ["dbt_dwh.t"]
+    assert plan.model_changed and not plan.blocked
+    assert [i.obj.name for i in plan.kept_tables] == ["dbt_dwh.t"]
+    unsafe = PlanItem(table, True, RECREATE_COPY, note="первичный ключ изменился")
+    plan = DeployPlan([unsafe, PlanItem(meta, True, KEEP)], "new", "old", False)
+    assert plan.blocked and [i.obj.name for i in plan.recreate_copy_tables] == ["dbt_dwh.t"]
     assert not DeployPlan(plan.items, "new", "old", True).blocked
-    assert not DeployPlan(plan.items, "new", None, False).blocked
     assert not DeployPlan([PlanItem(table, False, CREATE)], "new", "old", False).blocked
-    assert plan.counts() == {KEEP: 2}
+    assert plan.counts() == {RECREATE_COPY: 1, KEEP: 1}
 
 
 def test_data_files():
