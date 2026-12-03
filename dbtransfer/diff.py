@@ -107,8 +107,9 @@ class TableDiff:
 
 
 def diff_columns(model_cols: list[tuple[str, str]], db_cols: list[tuple[str, str]],
-                 model_pk: list[str] | None = None, db_pk: list[str] | None = None) -> TableDiff:
-    """Сравнить колонки и первичный ключ. Порядок колонок значения не имеет."""
+                 model_pk: list[str] | None = None, db_pk: list[str] | None = None,
+                 model_dist: str | None = None, db_dist: str | None = None) -> TableDiff:
+    """Сравнить колонки, первичный ключ и распределение. Порядок колонок значения не имеет."""
     diff = TableDiff()
     model_by_name = {n: t for n, t in model_cols}
     db_by_name = {n: t for n, t in db_cols}
@@ -127,6 +128,8 @@ def diff_columns(model_cols: list[tuple[str, str]], db_cols: list[tuple[str, str
     if model_pk is not None and db_pk is not None and list(model_pk) != list(db_pk):
         diff.unsafe.append(f"первичный ключ: ({', '.join(db_pk)}) -> ({', '.join(model_pk)}) "
                            "требует пересоздания")
+    if model_dist is not None and db_dist is not None and canon_distribution(model_dist) != canon_distribution(db_dist):
+        diff.unsafe.append(f"распределение: {db_dist} -> {model_dist} требует пересоздания")
     return diff
 
 
@@ -150,6 +153,56 @@ def alter_statements(qname: str, diff: TableDiff) -> list[str]:
     stmts = [f"ALTER TABLE {qname} ADD COLUMN {ident(name)} {sql_type};" for name, sql_type in diff.adds]
     stmts += [f"ALTER TABLE {qname} ALTER COLUMN {ident(n)} TYPE {new};" for n, _, new in diff.widens]
     stmts += [f"ALTER TABLE {qname} DROP COLUMN {ident(name)};" for name in diff.drops]
+    return stmts
+
+
+# --- распределение (Greenplum) ---
+
+def canon_distribution(text: str) -> str:
+    """«DISTRIBUTED BY (a, b)» -> «(a, b)», «DISTRIBUTED RANDOMLY» -> «random», «REPLICATED» -> «replicated».
+    Канонический вид совпадает с TableDef.distribution_key генератора."""
+    t = re.sub(r"\s+", " ", text.strip().lower()).rstrip(";")
+    for prefix in ("distributed by", "distributed"):
+        if t.startswith(prefix):
+            t = t[len(prefix):].strip()
+            break
+    t = re.sub(r"\s*,\s*", ", ", t)
+    return {"randomly": "random"}.get(t, t)
+
+
+def read_distribution(cur: psycopg.Cursor, qname: str) -> str:
+    """Ключ распределения развёрнутой таблицы (только Greenplum/Greengage)."""
+    row = cur.execute("SELECT pg_get_table_distributedby(%s::regclass)", (qname,)).fetchone()
+    return canon_distribution(row[0] if row and row[0] else "DISTRIBUTED RANDOMLY")
+
+
+def read_row_estimate(cur: psycopg.Cursor, qname: str) -> int:
+    """Оценка числа строк таблицы по pg_class (без count): показывается в плане при переливе."""
+    row = cur.execute("SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = %s::regclass",
+                      (qname,)).fetchone()
+    return int(row[0]) if row else 0
+
+
+# --- пересоздание таблицы с сохранением данных ---
+
+TEMP_SUFFIX = "_dbt_old"
+MAX_IDENT = 63  # ограничение PostgreSQL на длину имени
+
+
+def recreate_copy_statements(qname: str, create_sql: str, common_cols: list[str]) -> list[str]:
+    """Пересоздание таблицы с переливом данных: переименовать старую, создать новую по DDL
+    пакета, перелить общие колонки, удалить старую. Выполняется в общей транзакции
+    развёртывания: при ошибке (например, неприводимые значения в сменившемся типе)
+    база остаётся как была."""
+    schema, _, name = qname.rpartition(".")
+    bare = name.strip('"')
+    old_bare = bare[:MAX_IDENT - len(TEMP_SUFFIX)] + TEMP_SUFFIX
+    old_qname = f"{schema}.{ident(old_bare)}"
+    stmts = [f"ALTER TABLE {qname} RENAME TO {ident(old_bare)};", create_sql.strip()]
+    if common_cols:
+        cols = ", ".join(ident(c) for c in common_cols)
+        stmts.append(f"INSERT INTO {qname} ({cols}) SELECT {cols} FROM {old_qname};")
+    stmts.append(f"DROP TABLE {old_qname};")
     return stmts
 
 

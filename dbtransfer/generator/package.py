@@ -60,6 +60,7 @@ class SqlObject:
     # Структура таблицы для диффа с развёрнутой базой (поставка 1В, dbtransfer/diff.py)
     columns: list[tuple[str, str]] = field(default_factory=list)  # (имя, тип SQL)
     primary_key: list[str] = field(default_factory=list)
+    distribution: str = ""  # канонический ключ распределения (Greenplum), пусто вне MPP
 
 
 @dataclass
@@ -228,7 +229,8 @@ class Generator:
 
     def add_table(self, group: str, t: TableDef) -> None:
         self.add(group, "table", t.qname, self.table_sql(t), bw_object=t.bw_object, has_data=True,
-                 columns=[(c.name, c.type) for c in t.columns], primary_key=list(t.primary_key))
+                 columns=[(c.name, c.type) for c in t.columns], primary_key=list(t.primary_key),
+                 distribution=t.distribution_key if self.spec.mpp else "")
 
     def build(self) -> Package:
         prefix = self.model.schema_prefix
@@ -286,7 +288,7 @@ class Generator:
                 col("deploy_id", "bigint", True, "Номер развёртывания (последовательность deploy_id_seq)"),
                 col("model_hash", "varchar(64)", False, "Хеш модели"),
                 col("object_name", "text", False, "Объект базы"),
-                col("action", "varchar(20)", False, "create, recreate, skip"),
+                col("action", "varchar(20)", False, "create, keep, replace, alter, recreate, recreate_copy"),
                 col("status", "varchar(20)", False, "ok или error"),
                 col("message", "text", False, "Текст ошибки"),
                 col("deployed_by", "varchar(128)", False, "Пользователь ОС"),
@@ -304,6 +306,18 @@ class Generator:
                 col("status", "varchar(30)", False, "совпало, расхождение, нет в ADB, нет в эталоне"),
                 col("run_at", "timestamp", False, "Время сверки"),
             ], "Результаты сверок с эталоном (ТЗ, 4.3.6)", distributed_by=["run_id"]),
+            TableDef(meta, "deploy_objects", [
+                col("deploy_id", "bigint", True, "Номер развёртывания (deploy_log)"),
+                col("pos", "integer", True, "Порядок объекта в пакете"),
+                col("object_name", "text", True, "Объект базы"),
+                col("object_group", "varchar(20)", False, "Группа пакета (schemas, meta, md, adso, ...)"),
+                col("kind", "varchar(20)", False, "schema, sequence, table, function, view"),
+                col("columns", "jsonb", False, "Колонки и типы на момент развёртывания"),
+                col("primary_key", "jsonb", False, "Первичный ключ"),
+                col("distribution", "varchar(200)", False, "Ключ распределения"),
+                col("sql", "text", False, "DDL объекта на момент развёртывания"),
+            ], "Снимок структуры каждого успешного развёртывания: версии и откат (поставка 1В)",
+                primary_key=["deploy_id", "object_name"], distributed_by=["deploy_id"]),
         ]
         for t in defs:
             self.add_table("meta", t)

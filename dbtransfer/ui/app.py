@@ -439,10 +439,9 @@ def tab_deploy(project: Project, model: Model) -> None:
         plan = make_plan(conn, package, recreate)
         counts = plan.counts()
         st.caption("План: " + ", ".join(f"{ACTION_TEXT[a]} {n}" for a, n in sorted(counts.items())))
-        if plan.blocked:
-            st.warning("Часть изменений требует пересоздания таблиц с переливом данных "
-                       "(пока недоступно). Отметьте пересоздание — данные этих таблиц удалятся:\n"
-                       + "\n".join(f"- {i.obj.name}: {i.note}" for i in plan.recreate_copy_tables))
+        if plan.recreate_copy_tables:
+            st.info("Эти таблицы будут пересозданы с переливом данных (данные общих колонок сохранятся):\n"
+                    + "\n".join(f"- {i.obj.name}: {i.note}" for i in plan.recreate_copy_tables))
         with st.expander("Список объектов"):
             st.dataframe(pd.DataFrame([{"Объект": i.obj.name, "Вид": i.obj.kind,
                                         "Действие": ACTION_TEXT[i.action], "Изменения": i.note}

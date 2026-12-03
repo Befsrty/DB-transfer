@@ -18,7 +18,7 @@ from dbtransfer.analysis.graph import ScopeError, scope_from
 from dbtransfer.analysis.lineage import DOWN, UP, LineageError, lineage, render
 from dbtransfer.config import load_db_settings, source_tables
 from dbtransfer.db import DbError, check_connection, connect, server_dialect
-from dbtransfer.deploy import ACTION_TEXT, DeployError, deploy
+from dbtransfer.deploy import ACTION_TEXT, DeployError, deploy, deployed_versions, revert
 from dbtransfer.generator import DEFAULT_DIALECT, DIALECTS, Package, RulesError, TypeRules, generate
 from dbtransfer.importers import greenplum, teradata
 from dbtransfer.importers.bw_csv import ImportFailed
@@ -389,13 +389,57 @@ def deploy_cmd(
     counts = result.plan.counts()
     typer.echo("План: " + ", ".join(f"{ACTION_TEXT[a]} {n}" for a, n in sorted(counts.items())))
     for item in result.items:
-        if item.action in ("create", "recreate") and item.obj.kind == "table" or item.action == "alter":
+        if item.action in ("create", "recreate") and item.obj.kind == "table" \
+                or item.action in ("alter", "recreate_copy"):
             typer.echo(f"  {ACTION_TEXT[item.action]}: {item.obj.name}" + (f" ({item.note})" if item.note else ""))
     if result.log_file:
         typer.echo(f"Журнал: {result.log_file}")
     if not result.ok:
         raise _fail(f"развёртывание отменено, {result.error}")
     typer.secho(f"Развёрнуто, номер развёртывания {result.deploy_id}", fg=typer.colors.GREEN)
+
+
+@app.command("versions")
+def versions_cmd(
+    project: ProjectOption = None,
+    env_file: EnvOption = Path(".env"),
+) -> None:
+    """Версии структуры: успешные развёртывания со снимком (meta.deploy_objects)."""
+    proj = _project(project)
+    with _connect(env_file) as conn:
+        _, _, package = _model_package(proj, conn)
+        versions = deployed_versions(conn, package)
+    if not versions:
+        typer.echo("Версий пока нет: выполните dbtransfer deploy.")
+        return
+    typer.echo(f"{'версия':>8}  {'развёрнуто':<20}  {'объектов':>8}  {'таблиц':>7}")
+    for i, v in enumerate(versions):
+        mark = "  <- текущая" if i == 0 else ""
+        typer.echo(f"{v.deploy_id:>8}  {v.deployed_at:<20.20}  {v.objects:>8}  {v.tables:>7}{mark}")
+
+
+@app.command("revert")
+def revert_cmd(
+    deploy_id: Annotated[int | None, typer.Option(
+        "--to", help="Номер версии из dbtransfer versions. По умолчанию — предыдущая.")] = None,
+    project: ProjectOption = None,
+    env_file: EnvOption = Path(".env"),
+) -> None:
+    """Откатить структуру на версию развёртывания: данные общих колонок сохраняются."""
+    proj = _project(project)
+    with _connect(env_file) as conn:
+        _, _, package = _model_package(proj, conn)
+        try:
+            target, result = revert(conn, package, deploy_id, out_dir=proj.out_dir)
+        except DeployError as e:
+            raise _fail(str(e)) from None
+    for item in result.items:
+        if item.action in ("alter", "recreate_copy"):
+            typer.echo(f"  {ACTION_TEXT[item.action]}: {item.obj.name}" + (f" ({item.note})" if item.note else ""))
+    if not result.ok:
+        raise _fail(f"откат не выполнен, {result.error}")
+    typer.secho(f"Структура возвращена к версии {target} (развёртывание {result.deploy_id})",
+                fg=typer.colors.GREEN)
 
 
 @app.command("load")

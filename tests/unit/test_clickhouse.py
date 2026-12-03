@@ -67,7 +67,7 @@ def test_no_postgres_syntax(package):
 
 def test_tables_engines_and_keys(package):
     ddl = tables("\n".join(o.sql for o in package.objects if o.kind == "table"))
-    assert len(ddl) == 24  # 22 таблицы Greengage + 2 рабочие таблицы cumulative ADSO
+    assert len(ddl) == 25  # 23 таблицы Greengage + 2 рабочие таблицы cumulative ADSO
     for name, text in ddl.items():
         assert "\nENGINE = " in text and "\nORDER BY " in text, name
         order = re.search(r"ORDER BY \(?([^)\n]*)\)?", text).group(1)

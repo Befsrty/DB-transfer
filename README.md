@@ -126,6 +126,9 @@ uv run dbtransfer generate                        # пакет SQL -> demo/out/s
 uv run dbtransfer generate --scope                # только состав переноса из project.yaml
 uv run dbtransfer deploy                          # развернуть пакет в базе (журнал dbt_meta.deploy_log)
 uv run dbtransfer deploy --recreate               # пересоздать таблицы, тестовые данные удалятся
+uv run dbtransfer versions                        # версии структуры: снимки успешных развёртываний
+uv run dbtransfer revert                          # откат структуры на предыдущую версию (данные сохранятся)
+uv run dbtransfer revert --to 3                   # откат на конкретную версию из versions
 uv run dbtransfer load 0MATERIAL demo/data/md_0MATERIAL_attr.csv   # справочник
 uv run dbtransfer load ZSALES_FF demo/data/ZSALES_FF_load1.csv     # плоский файл, выводит load_id
 uv run dbtransfer run 5                           # прогон загрузки 5 по составу переноса

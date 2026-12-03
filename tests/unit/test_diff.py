@@ -3,7 +3,15 @@
 
 import pytest
 
-from dbtransfer.diff import alter_statements, canon_type, describe, diff_columns, safe_widen
+from dbtransfer.diff import (
+    alter_statements,
+    canon_distribution,
+    canon_type,
+    describe,
+    diff_columns,
+    recreate_copy_statements,
+    safe_widen,
+)
 
 
 @pytest.mark.parametrize("raw,canon", [
@@ -120,3 +128,51 @@ def test_quoting_in_alter_statements():
     stmts = alter_statements('sch."my table"', diff)
     assert stmts[0] == 'ALTER TABLE sch."my table" ADD COLUMN "select" integer;'
     assert stmts[1] == 'ALTER TABLE sch."my table" ADD COLUMN plain varchar(5);'
+
+
+# --- распределение и пересоздание с переливом (поставка 1В, инкремент 2) ---
+
+@pytest.mark.parametrize("raw, canon", [
+    ("DISTRIBUTED BY (a, b)", "(a, b)"),
+    ("DISTRIBUTED BY (a,b)", "(a, b)"),
+    ("distributed by (a)", "(a)"),
+    ("DISTRIBUTED RANDOMLY", "random"),
+    ("DISTRIBUTED REPLICATED", "replicated"),
+    ("(a, b)", "(a, b)"),
+    ("random", "random"),
+    ("replicated", "replicated"),
+])
+def test_canon_distribution(raw, canon):
+    assert canon_distribution(raw) == canon
+
+
+def test_distribution_change_is_unsafe():
+    diff = diff_columns(MODEL, list(MODEL), model_dist="(doc_number)", db_dist="DISTRIBUTED RANDOMLY")
+    assert not diff.safe and "распределение" in diff.unsafe[0]
+    same = diff_columns(MODEL, list(MODEL), model_dist="(doc_number)", db_dist="DISTRIBUTED BY (doc_number)")
+    assert not same.changed
+    # Без распределения сравнение не выполняется (не-MPP диалекты)
+    plain = diff_columns(MODEL, list(MODEL))
+    assert not plain.changed
+
+
+def test_recreate_copy_statements():
+    stmts = recreate_copy_statements(
+        "dwh.sales", "CREATE TABLE dwh.sales (id integer, name varchar(10)) PRIMARY KEY (id);\n",
+        ["id", "name"])
+    assert stmts[0] == "ALTER TABLE dwh.sales RENAME TO sales_dbt_old;"
+    assert stmts[1] == "CREATE TABLE dwh.sales (id integer, name varchar(10)) PRIMARY KEY (id);"
+    assert stmts[2] == "INSERT INTO dwh.sales (id, name) SELECT id, name FROM dwh.sales_dbt_old;"
+    assert stmts[3] == "DROP TABLE dwh.sales_dbt_old;"
+
+
+def test_recreate_copy_without_common_columns():
+    stmts = recreate_copy_statements("dwh.sales", "CREATE TABLE dwh.sales (id integer);", [])
+    assert len(stmts) == 3 and not any("INSERT" in s for s in stmts)
+
+
+def test_recreate_copy_long_name_truncated():
+    qname = "dwh." + "a" * 60
+    stmts = recreate_copy_statements(qname, "CREATE TABLE x (id integer);", ["id"])
+    old = stmts[0].split("RENAME TO ")[1].strip('";')
+    assert len(old) == 63 and old.endswith("_dbt_old")

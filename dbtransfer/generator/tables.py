@@ -59,6 +59,15 @@ class TableDef:
         return qualified(self.schema, self.name)
 
     @property
+    def distribution_key(self) -> str:
+        """Канонический ключ распределения для диффа (поставка 1В, dbtransfer/diff.py)."""
+        if self.replicated:
+            return "replicated"
+        if not self.distributed_by:
+            return "random"
+        return "(" + ", ".join(self.distributed_by) + ")"
+
+    @property
     def width(self) -> int:
         return max(len(c.sql_name) for c in self.columns)
 

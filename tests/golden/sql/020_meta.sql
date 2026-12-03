@@ -61,7 +61,7 @@ COMMENT ON TABLE dbt_meta.deploy_log IS 'Журнал развёртываний
 COMMENT ON COLUMN dbt_meta.deploy_log.deploy_id IS 'Номер развёртывания (последовательность deploy_id_seq)';
 COMMENT ON COLUMN dbt_meta.deploy_log.model_hash IS 'Хеш модели';
 COMMENT ON COLUMN dbt_meta.deploy_log.object_name IS 'Объект базы';
-COMMENT ON COLUMN dbt_meta.deploy_log.action IS 'create, recreate, skip';
+COMMENT ON COLUMN dbt_meta.deploy_log.action IS 'create, keep, replace, alter, recreate, recreate_copy';
 COMMENT ON COLUMN dbt_meta.deploy_log.status IS 'ok или error';
 COMMENT ON COLUMN dbt_meta.deploy_log.message IS 'Текст ошибки';
 COMMENT ON COLUMN dbt_meta.deploy_log.deployed_by IS 'Пользователь ОС';
@@ -91,3 +91,27 @@ COMMENT ON COLUMN dbt_meta.reconcile_result.value_adb IS 'Значение в б
 COMMENT ON COLUMN dbt_meta.reconcile_result.diff IS 'Разница';
 COMMENT ON COLUMN dbt_meta.reconcile_result.status IS 'совпало, расхождение, нет в ADB, нет в эталоне';
 COMMENT ON COLUMN dbt_meta.reconcile_result.run_at IS 'Время сверки';
+
+CREATE TABLE IF NOT EXISTS dbt_meta.deploy_objects (
+    deploy_id    bigint NOT NULL,
+    pos          integer NOT NULL,
+    object_name  text NOT NULL,
+    object_group varchar(20),
+    kind         varchar(20),
+    columns      jsonb,
+    primary_key  jsonb,
+    distribution varchar(200),
+    sql          text,
+    PRIMARY KEY (deploy_id, object_name)
+)
+DISTRIBUTED BY (deploy_id);
+COMMENT ON TABLE dbt_meta.deploy_objects IS 'Снимок структуры каждого успешного развёртывания: версии и откат (поставка 1В)';
+COMMENT ON COLUMN dbt_meta.deploy_objects.deploy_id IS 'Номер развёртывания (deploy_log)';
+COMMENT ON COLUMN dbt_meta.deploy_objects.pos IS 'Порядок объекта в пакете';
+COMMENT ON COLUMN dbt_meta.deploy_objects.object_name IS 'Объект базы';
+COMMENT ON COLUMN dbt_meta.deploy_objects.object_group IS 'Группа пакета (schemas, meta, md, adso, ...)';
+COMMENT ON COLUMN dbt_meta.deploy_objects.kind IS 'schema, sequence, table, function, view';
+COMMENT ON COLUMN dbt_meta.deploy_objects.columns IS 'Колонки и типы на момент развёртывания';
+COMMENT ON COLUMN dbt_meta.deploy_objects.primary_key IS 'Первичный ключ';
+COMMENT ON COLUMN dbt_meta.deploy_objects.distribution IS 'Ключ распределения';
+COMMENT ON COLUMN dbt_meta.deploy_objects.sql IS 'DDL объекта на момент развёртывания';
