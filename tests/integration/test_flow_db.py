@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from dbtransfer.cli import app
 from dbtransfer.config import load_db_settings
 from dbtransfer.db import DbError, connect, server_dialect
-from dbtransfer.deploy import DeployError, deploy
+from dbtransfer.deploy import deploy
 from dbtransfer.generator import TypeRules, generate
 from dbtransfer.importers.bw_csv import import_bw_export
 from dbtransfer.project import open_project
@@ -73,7 +73,8 @@ def status(conn, load_id):
 
 
 def test_deploy_idempotent_and_hash_guard(project, conn):
-    """ПИ-6 и ФП-6.3: повторное развёртывание без ошибок, изменённая модель требует --recreate."""
+    """ПИ-6 и ФП-6.3: повторное развёртывание без ошибок; неструктурное изменение модели
+    (описание) не требует --recreate — diff видит, что структура та же."""
     model, rules, package = setup(project, conn)
     again = deploy(conn, package)
     assert again.ok and {i.action for i in again.items} == {"keep", "replace"}
@@ -83,9 +84,8 @@ def test_deploy_idempotent_and_hash_guard(project, conn):
     conn.rollback()
     model.adsos["ZSD_A01"].description = "изменено"
     changed = generate(model, rules, package.dialect)
-    with pytest.raises(DeployError, match="--recreate"):
-        deploy(conn, changed)
-    assert deploy(conn, changed, recreate=True).ok
+    result = deploy(conn, changed)
+    assert result.ok and {i.action for i in result.items} == {"keep", "replace"}
 
 
 def test_load_errors_and_formats(project, conn, tmp_path):
