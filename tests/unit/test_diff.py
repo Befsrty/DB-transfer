@@ -161,14 +161,16 @@ def test_recreate_copy_statements():
         "dwh.sales", "CREATE TABLE dwh.sales (id integer, name varchar(10)) PRIMARY KEY (id);\n",
         ["id", "name"])
     assert stmts[0] == "ALTER TABLE dwh.sales RENAME TO sales_dbt_old;"
-    assert stmts[1] == "CREATE TABLE dwh.sales (id integer, name varchar(10)) PRIMARY KEY (id);"
-    assert stmts[2] == "INSERT INTO dwh.sales (id, name) SELECT id, name FROM dwh.sales_dbt_old;"
-    assert stmts[3] == "DROP TABLE dwh.sales_dbt_old;"
+    # имя неявного индекса PK освобождается до создания новой таблицы (Greengage 6)
+    assert stmts[1] == "ALTER INDEX IF EXISTS dwh.sales_pkey RENAME TO sales_dbt_old_pkey;"
+    assert stmts[2] == "CREATE TABLE dwh.sales (id integer, name varchar(10)) PRIMARY KEY (id);"
+    assert stmts[3] == "INSERT INTO dwh.sales (id, name) SELECT id, name FROM dwh.sales_dbt_old;"
+    assert stmts[4] == "DROP TABLE dwh.sales_dbt_old;"
 
 
 def test_recreate_copy_without_common_columns():
     stmts = recreate_copy_statements("dwh.sales", "CREATE TABLE dwh.sales (id integer);", [])
-    assert len(stmts) == 3 and not any("INSERT" in s for s in stmts)
+    assert len(stmts) == 4 and not any("INSERT" in s for s in stmts)
 
 
 def test_recreate_copy_long_name_truncated():

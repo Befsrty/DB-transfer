@@ -198,7 +198,13 @@ def recreate_copy_statements(qname: str, create_sql: str, common_cols: list[str]
     bare = name.strip('"')
     old_bare = bare[:MAX_IDENT - len(TEMP_SUFFIX)] + TEMP_SUFFIX
     old_qname = f"{schema}.{ident(old_bare)}"
-    stmts = [f"ALTER TABLE {qname} RENAME TO {ident(old_bare)};", create_sql.strip()]
+    pkey = bare[:MAX_IDENT - len("_pkey")] + "_pkey"
+    stmts = [f"ALTER TABLE {qname} RENAME TO {ident(old_bare)};",
+             # Неявный индекс первичного ключа старой таблицы сохраняет имя «<таблица>_pkey».
+             # Greengage 6 не подбирает свободное имя индексу PK новой таблицы (ошибка
+             # «relation ..._pkey already exists» на сегменте) — освобождаем имя заранее.
+             f"ALTER INDEX IF EXISTS {schema}.{ident(pkey)} RENAME TO {ident(old_bare + '_pkey')};",
+             create_sql.strip()]
     if common_cols:
         cols = ", ".join(ident(c) for c in common_cols)
         stmts.append(f"INSERT INTO {qname} ({cols}) SELECT {cols} FROM {old_qname};")
