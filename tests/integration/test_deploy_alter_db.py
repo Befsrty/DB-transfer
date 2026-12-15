@@ -112,8 +112,11 @@ def test_recreate_copy_keeps_common_columns(db):
     db.execute(f"INSERT INTO {TARGET}.items VALUES (1, 'abc', 5)")
     db.commit()
 
-    # Смена первичного ключа: пересоздание с переливом, данные общих колонок сохраняются
-    db.execute(f"ALTER TABLE {SRC}.items DROP CONSTRAINT items_pkey, ADD PRIMARY KEY (id, qty)")
+    # Смена первичного ключа: пересоздание с переливом, данные общих колонок сохраняются.
+    # DROP и ADD отдельными командами: Greengage 6 в одном ALTER сначала создаёт индекс
+    # нового ключа на сегментах и падает на совпадении имени items_pkey.
+    db.execute(f"ALTER TABLE {SRC}.items DROP CONSTRAINT items_pkey")
+    db.execute(f"ALTER TABLE {SRC}.items ADD PRIMARY KEY (id, qty)")
     db.commit()
     package = _package(db, rules)
     plan = make_plan(db, package)
