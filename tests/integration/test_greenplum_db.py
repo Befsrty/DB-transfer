@@ -9,6 +9,7 @@ Greenplum 6 и Yandex MPP 6.x), а цель — Greengage 7.5.1 (ADB 7.5). На 
 
 from __future__ import annotations
 
+import json
 import os
 from decimal import Decimal
 from pathlib import Path
@@ -22,7 +23,9 @@ from dbtransfer.deploy import deploy
 from dbtransfer.generator import TypeRules, generate
 from dbtransfer.importers import greenplum
 from dbtransfer.model import ObjectType
-from dbtransfer.transfer import compare_tables, transfer_data
+from dbtransfer.transfer import REPORT_NAME, TransferInterrupted, compare_tables, transfer_data
+
+VOLUME = int(os.environ.get("DBT_VOLUME_ROWS", "200000"))  # ручной прогон на 10⁸: DBT_VOLUME_ROWS=100000000
 
 pytestmark = pytest.mark.db
 
@@ -229,3 +232,66 @@ def test_source_url_is_checked():
         greenplum.connect("mysql://x@localhost/db")
     with pytest.raises(psycopg.OperationalError):
         greenplum.connect("greenplum://nobody@127.0.0.1:1/none")
+
+
+def test_chunked_transfer_restart_and_ranged_reconcile(servers, tmp_path):
+    """Объёмный перенос (план 1В): таблица с целочисленным ключом переносится диапазонами,
+    искусственный обрыв на середине продолжается повторным запуском, сверка — по диапазонам,
+    пропускная способность пишется в отчёт. Объём строк — DBT_VOLUME_ROWS (по умолчанию 200 тыс.;
+    прогон требования на 10⁸: DBT_VOLUME_ROWS=100000000 uv run pytest -m db этот_тест)."""
+    source, target, mpp = servers
+    distributed = " DISTRIBUTED BY (id)" if mpp else ""
+    with source.cursor() as cur:
+        cur.execute(f"CREATE TABLE {SRC}.big_fact (id bigint PRIMARY KEY, amount numeric(15,2), "
+                    f"qty integer, note varchar(30)){distributed}")
+        cur.execute(f"INSERT INTO {SRC}.big_fact SELECT i, (i * 13 % 100000) / 4.0, i % 97, 'note-' || i % 1000 "
+                    f"FROM generate_series(1, {VOLUME}) i")
+    source.commit()
+
+    model = greenplum.import_greenplum(conn=source, schemas=[SRC])
+    model.schema_prefix = PREFIX
+    rules = TypeRules.load()
+    big = f"{SRC}.big_fact"
+    assert model.tables[big].key == ["id"]
+    assert deploy(target, generate(model, rules, server_dialect(target)), recreate=True).ok
+
+    # Обрыв после второго диапазона: процесс «упал», завершённые диапазоны в файле прогресса
+    calls = {"n": 0}
+
+    def interrupt(_t, _r):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise TransferInterrupted("искусственный обрыв")
+
+    with pytest.raises(TransferInterrupted):
+        transfer_data(source, target, model, rules, tmp_path, [big], chunks=6, after_chunk=interrupt)
+    progress_file = tmp_path / f"{big}{'.csv.progress.json'}"
+    state = json.loads(progress_file.read_text(encoding="utf-8"))
+    assert len(state["done"]) == 2 and len(state["ranges"]) == 6
+    partial = one(target, f"SELECT count(*) FROM {TARGET}.big_fact")
+    assert 0 < partial < VOLUME
+
+    # Повторный запуск: завершённые диапазоны пропущены, таблица доведена до конца
+    loaded = transfer_data(source, target, model, rules, tmp_path, [big], chunks=6)
+    assert loaded[0].rows == VOLUME
+    assert one(target, f"SELECT count(*) FROM {TARGET}.big_fact") == VOLUME
+    assert not progress_file.exists()  # таблица завершена, прогресс снят
+
+    # Сверка по диапазонам: шесть частей, все сошлись
+    check = next(c for c in compare_tables(source, target, model, rules, [big], chunks=6) if c.table == big)
+    assert check.ok and len(check.ranges) == 6
+
+    # Расхождение локализуется диапазоном: удаляем строки первого диапазона в цели
+    first_hi = state["ranges"][0][1]
+    target.execute(f"DELETE FROM {TARGET}.big_fact WHERE id < {first_hi}")
+    target.commit()
+    bad = next(c for c in compare_tables(source, target, model, rules, [big], chunks=6) if c.table == big)
+    assert not bad.ok
+    assert sum(not r.ok for r in bad.ranges) == 1
+    assert bad.ranges[0].problems[0].startswith(f"[1, {first_hi}): строк")
+    assert all(r.ok for r in bad.ranges[1:])
+
+    # Отчёт о пропускной способности: строки, темп, части
+    report = json.loads((tmp_path / REPORT_NAME).read_text(encoding="utf-8"))
+    assert report["tables"][big]["rows"] == VOLUME and report["tables"][big]["chunks"] == 6
+    assert report["tables"][big]["rows_per_second"] > 0 and report["total"]["rows"] == VOLUME

@@ -585,6 +585,9 @@ def transfer_cmd(
     url: SourceUrlOption,
     tables: TablesOption = None,
     check: Annotated[bool, typer.Option(help="После переноса сверить число строк и суммы.")] = True,
+    chunks: Annotated[int, typer.Option(
+        help="Перенос и сверка частями по диапазонам целочисленного ключа; обрыв продолжается "
+             "с последней части при повторном запуске.")] = 0,
     project: ProjectOption = None,
     env_file: EnvOption = Path(".env"),
 ) -> None:
@@ -594,8 +597,11 @@ def transfer_cmd(
         model, rules, _ = _model_package(proj, conn)
         try:
             transfer_data(src, conn, model, rules, proj.out_dir / "data", _names(tables),
-                          progress=lambda r: typer.echo(f"  {r.object_name}: {r.rows} строк в {r.table}"))
-            checks = compare_tables(src, conn, model, rules, _names(tables)) if check else []
+                          progress=lambda r: typer.echo(f"  {r.object_name}: {r.rows} строк в {r.table}"),
+                          chunks=chunks or None)
+            typer.echo(f"Отчёт о пропускной способности: {proj.out_dir / 'data' / 'transfer_report.json'}")
+            checks = compare_tables(src, conn, model, rules, _names(tables), chunks=chunks or None) \
+                if check else []
         except TransferError as e:
             raise _fail(str(e)) from None
         except LoadError as e:
@@ -608,6 +614,8 @@ def transfer_cmd(
 def compare_cmd(
     url: SourceUrlOption,
     tables: TablesOption = None,
+    chunks: Annotated[int, typer.Option(
+        help="Сверка по диапазонам целочисленного ключа: расхождение локализуется диапазоном.")] = 0,
     project: ProjectOption = None,
     env_file: EnvOption = Path(".env"),
 ) -> None:
@@ -616,7 +624,7 @@ def compare_cmd(
     with _source_connect(url) as src, _connect(env_file) as conn:
         model, rules, _ = _model_package(proj, conn)
         try:
-            checks = compare_tables(src, conn, model, rules, _names(tables))
+            checks = compare_tables(src, conn, model, rules, _names(tables), chunks=chunks or None)
         except TransferError as e:
             raise _fail(str(e)) from None
     if not _print_checks(checks):
