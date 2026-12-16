@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS dbt_meta.deploy_log
     deploy_id   Int64 COMMENT 'Номер развёртывания (последовательность deploy_id_seq)',
     model_hash  Nullable(String) COMMENT 'Хеш модели',
     object_name Nullable(String) COMMENT 'Объект базы',
-    action      Nullable(String) COMMENT 'create, recreate, skip',
+    action      Nullable(String) COMMENT 'create, keep, replace, alter, recreate, recreate_copy',
     status      Nullable(String) COMMENT 'ok или error',
     message     Nullable(String) COMMENT 'Текст ошибки',
     deployed_by Nullable(String) COMMENT 'Пользователь ОС',
@@ -68,6 +68,22 @@ CREATE TABLE IF NOT EXISTS dbt_meta.reconcile_result
 ENGINE = MergeTree
 ORDER BY run_id
 COMMENT 'Результаты сверок с эталоном (ТЗ, 4.3.6)';
+
+CREATE TABLE IF NOT EXISTS dbt_meta.deploy_objects
+(
+    deploy_id    Int64 COMMENT 'Номер развёртывания (deploy_log)',
+    pos          Int32 COMMENT 'Порядок объекта в пакете',
+    object_name  String COMMENT 'Объект базы',
+    object_group Nullable(String) COMMENT 'Группа пакета (schemas, meta, md, adso, ...)',
+    kind         Nullable(String) COMMENT 'schema, sequence, table, function, view',
+    columns      Nullable(String) COMMENT 'Колонки и типы на момент развёртывания',
+    primary_key  Nullable(String) COMMENT 'Первичный ключ',
+    distribution Nullable(String) COMMENT 'Ключ распределения',
+    sql          Nullable(String) COMMENT 'DDL объекта на момент развёртывания'
+)
+ENGINE = MergeTree
+ORDER BY (deploy_id, object_name)
+COMMENT 'Снимок структуры каждого успешного развёртывания: версии и откат (поставка 1В)';
 
 -- ===== 030_md.sql =====
 

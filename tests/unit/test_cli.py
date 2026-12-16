@@ -70,11 +70,11 @@ def test_generate(tmp_path):
     assert runner.invoke(app, ["import", "-p", project]).exit_code == 0
     result = runner.invoke(app, ["generate", "-p", project])
     assert result.exit_code == 0, result.output
-    assert "таблиц: 22, функций: 8" in result.output and "ZSD_A01 → ZSD_A03 (конечная рутина ABAP)" in result.output
+    assert "таблиц: 23, функций: 8" in result.output and "ZSD_A01 → ZSD_A03 (конечная рутина ABAP)" in result.output
     assert (tmp_path / "out" / "sql" / "deploy_all.sql").is_file()
 
     result = runner.invoke(app, ["generate", "--scope", "--dialect", "postgres", "-p", project])
-    assert result.exit_code == 0 and "таблиц: 15, функций: 4" in result.output
+    assert result.exit_code == 0 and "таблиц: 16, функций: 4" in result.output
 
     (tmp_path / "type_rules.yaml").write_text("storage: {active: columnar}\n", encoding="utf-8")
     result = runner.invoke(app, ["generate", "-p", project])
@@ -85,6 +85,7 @@ def test_generate(tmp_path):
 
 
 @pytest.mark.parametrize("args", [["deploy"], ["load", "ZSALES_FF", "f.csv"], ["run", "1"], ["rollback", "1"],
+                                  ["versions"], ["revert"], ["revert", "--to", "1"],
                                   ["reconcile", "ZSD_A02", "e.csv"], ["run-demo"]])
 def test_db_commands_without_server(tmp_path, args, monkeypatch):
     for name in ("DBT_DB_HOST", "DBT_DB_PORT"):

@@ -61,7 +61,7 @@ def test_pi5_storage_rules(model):
     """ПИ-5: нет PK на AO-таблицах, ключ распределения входит в PK, NUMC стал varchar."""
     sql = "\n".join(o.sql for o in generate(model).objects if o.kind == "table")
     ddl = tables(sql)
-    assert len(ddl) == 22
+    assert len(ddl) == 23  # + deploy_objects (поставка 1В)
     for name, text in ddl.items():
         if "appendonly=true" in text:
             assert "PRIMARY KEY" not in text, name
